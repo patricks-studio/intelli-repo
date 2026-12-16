@@ -4,27 +4,27 @@
 
 Intelli-Repo turns an ordinary Git repository into a structured, inspectable environment for doing valuable work—and improving how that work gets done. Knowledge stays close to the work it informs. Decisions and policies make direction explicit, while tasks turn intent into action. Evidence preserves what happened and why. Humans and agents collaborate in the same version-controlled space, keeping the journey from idea to outcome understandable, reusable, and continuously improvable.
 
-> **Beta status:** `v0.1.0-beta.2.11` is the current public beta. Its pre-1.0 compatibility contract may change in later releases.
+> **Beta status:** `v0.1.0-beta.2.12` is the current public beta. Its pre-1.0 compatibility contract may change in later releases.
 
-## Current release: v0.1.0-beta.2.11
+## Current release: v0.1.0-beta.2.12
 
-Keep Intelli-Repo updates compatible as release manifests grow
+Create a default Git ignore file during install and update
 
 Date: 2026-12-16. Channel: beta. Profile: fix.
 
 ### Highlights
 
-- Allow additional well-formed release asset checksums while verifying the command and provenance against the selected immutable tag.
-- Recognize supported legacy installations by their exact published command digests and use the normal transactional upgrade path.
-- Exercise the beta 2.2 checksum failure and pinned-installer recovery before publication.
+- Create a root .gitignore when it is missing, including when update selects the installed version.
+- Ignore the local .intelli-repo/ directory and dotenv file while continuing to stage the exact agent submodule pins.
+- Preserve existing ignore files and keep the dotenv configuration fallback for repositories that lack an explicit dotenv rule.
 
 ### Migration
 
-Use make intelli-repo-update on beta 2.10. If an older updater rejects a checksum entry, run the pinned v0.1.0-beta.2.11 installer with the same repository path and review the proposed update before approval.
+Run make intelli-repo-update to review the proposed update. If the repository has no root .gitignore, the proposal includes the default rules. Review and commit the new file if you want to share it with other contributors.
 
 ### Rollback
 
-Use intelli-repo update --rollback OPERATION_ID while the receipt is valid and the captured post-update state still matches.
+Use intelli-repo update --rollback OPERATION_ID while the receipt is valid and the captured post-update state still matches. The .gitignore created by a successful update remains user-owned.
 
 ### Known limitations
 
@@ -32,9 +32,9 @@ The beta compatibility contract may change. Dotenv support is Linux-only and sto
 
 ### Verification
 
-Release checks cover fresh installation, checksum validation, exact legacy command recognition, pinned bootstrap migration, and preservation of existing inbox content.
+Install, update, rollback, and dotenv workflow tests cover default file creation, existing file preservation, same-version updates, dry runs, failure recovery, and staged agent pins.
 
-[Versioned release note](release-notes/v0.1.0-beta.2.11.md).
+[Versioned release note](release-notes/v0.1.0-beta.2.12.md).
 
 ## Install
 
@@ -49,7 +49,7 @@ The script on `main` points to one approved, immutable release. It does not sear
 To install the current beta from its immutable tag, use:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/patricks-studio/intelli-repo/v0.1.0-beta.2.11/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/patricks-studio/intelli-repo/v0.1.0-beta.2.12/install.sh | sh
 ```
 
 You can also use `--version VERSION` when you need an explicit immutable version. Before running versioned content, the bootstrap verifies the selected tag's provenance and checksums.
@@ -155,7 +155,9 @@ intelli-repo help
 
 ### Install and update
 
-Install and update work with explicit, compatible commits. Before changing anything, the command shows the complete proposal. It preserves unrelated work and validates the result before finalizing the operation. Each completed operation leaves a uniquely named receipt.
+Install and update work with explicit, compatible commits. Before changing anything, the command shows the complete proposal. It preserves unrelated work and validates the result before finalizing the operation. Installing or changing the runtime leaves a uniquely named receipt.
+
+If the repository has no root `.gitignore`, install and update offer to create one with `/.intelli-repo/` and `/.intelli-repo/.env`. The file is yours to review and commit. The directory rule excludes untracked local runtime files, and the installer explicitly stages the three agent submodule pins. Existing ignore files are preserved.
 
 An update downloads only the immutable tag you request. The requested release must use the same lifecycle protocol as the installed version. Before applying the update, Intelli-Repo captures the exact owned state needed for rollback.
 
@@ -207,7 +209,7 @@ Each applicable check has one of these results:
 
 Dotenv is optional and never selected automatically. From the repository root:
 
-1. Select exactly one name with `intelli-repo configure --set-secret-provider dotenv --set-secret-name NAME`. After approval, configure adds the exact standalone `.intelli-repo/.env` rule to the root `.gitignore` when absent while preserving existing bytes. Review and commit that ignore protection before creating the secret file.
+1. Select exactly one name with `intelli-repo configure --set-secret-provider dotenv --set-secret-name NAME`. Configure accepts either standalone rule, `/.intelli-repo/.env` or `.intelli-repo/.env`. If neither appears, configure adds `.intelli-repo/.env` after approval while preserving existing bytes. Review and commit that ignore protection before creating the secret file.
 2. Create `.intelli-repo/.env` yourself. Do not paste its values into chat, commands, screenshots, issues, logs, or documentation.
 3. Restrict the file with `chmod 600 .intelli-repo/.env` (read-only owner mode `0400` is also accepted).
 4. Add literal `NAME=value` assignments. Multiple unrelated names are allowed; names must be unique. Shell syntax, `export`, interpolation, command substitution, includes, multiline values, and executable expressions are rejected rather than evaluated.

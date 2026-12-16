@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-readonly_default_version='v0.1.0-beta.2.11'
+readonly_default_version='v0.1.0-beta.2.12'
 readonly_public_base='https://raw.githubusercontent.com/patricks-studio/intelli-repo'
 
 # Published command digest, source version, and lifecycle protocol. Keep this

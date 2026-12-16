@@ -2,7 +2,7 @@
 set -eu
 
 readonly_knowledge_layout=1
-readonly_distribution_version='v0.1.0-beta.2.11'
+readonly_distribution_version='v0.1.0-beta.2.12'
 readonly_base_agent_commit='3bfd3a0c85d517f4119360fbe243eb6103ef97aa'
 readonly_operator_agent_commit='256a387a82d61c4aa06c6d824e7ba20c0b134a5f'
 readonly_wiki_agent_commit='a8b35907bd1c3e764bcd7e617c543ea14a7167b6'
@@ -198,6 +198,34 @@ approve_proposal() {
     printf '%s' "$approval_prompt" >/dev/tty
     IFS= read -r approval_response </dev/tty || fail 'approval could not be read' "$readonly_exit_approval"
     [ "$approval_response" = yes ] || fail 'operation was not approved' "$readonly_exit_approval"
+}
+
+gitignore_is_missing() {
+    [ ! -e "$repository_root/.gitignore" ] && [ ! -L "$repository_root/.gitignore" ]
+}
+
+default_gitignore() {
+    printf '%s\n' '/.intelli-repo/' '/.intelli-repo/.env'
+}
+
+preview_default_gitignore() {
+    printf '%s\n' '  create root .gitignore:'
+    default_gitignore | sed 's/^/    /'
+}
+
+create_default_gitignore() {
+    gitignore_is_missing || fail '.gitignore appeared after preview; retry to preserve it' "$readonly_exit_mutation"
+    (set -C; default_gitignore >"$repository_root/.gitignore") ||
+        fail 'could not create root .gitignore' "$readonly_exit_mutation"
+    created_gitignore=1
+}
+
+recover_default_gitignore() {
+    [ "${created_gitignore:-0}" -eq 1 ] || return 0
+    gitignore_is_missing && return 0
+    [ -f "$repository_root/.gitignore" ] && [ ! -L "$repository_root/.gitignore" ] || return 1
+    default_gitignore | cmp -s - "$repository_root/.gitignore" || return 1
+    rm -- "$repository_root/.gitignore"
 }
 
 approve_destructive_purge() {
@@ -1447,8 +1475,12 @@ configure_command() {
     validate_configuration "$transaction_root/config.after" || fail 'rendered configuration is invalid' "$readonly_exit_validation"
     gitignore_file=$repository_root/.gitignore
     gitignore_change=false
-    if [ "$secret_provider_setting" = dotenv ] && ! grep -Fqx '.intelli-repo/.env' "$gitignore_file" 2>/dev/null; then
-        [ ! -e "$gitignore_file" ] || { [ -f "$gitignore_file" ] && [ ! -L "$gitignore_file" ]; } || fail '.gitignore must be a regular nonsymlink file' "$readonly_exit_preflight"
+    if [ "$secret_provider_setting" = dotenv ]; then
+        gitignore_is_missing || { [ -f "$gitignore_file" ] && [ ! -L "$gitignore_file" ]; } ||
+            fail '.gitignore must be a regular nonsymlink file' "$readonly_exit_preflight"
+    fi
+    if [ "$secret_provider_setting" = dotenv ] &&
+       ! grep -Fqx -e '.intelli-repo/.env' -e '/.intelli-repo/.env' "$gitignore_file" 2>/dev/null; then
         if [ -f "$gitignore_file" ]; then
             cp -p "$gitignore_file" "$transaction_root/gitignore.after" || fail 'could not stage .gitignore protection' "$readonly_exit_preflight"
             [ ! -s "$transaction_root/gitignore.after" ] || printf '\n' >>"$transaction_root/gitignore.after"
@@ -1702,6 +1734,8 @@ apply_update_command() {
     if [ -s "$transaction_root/knowledge-moves" ]; then require_command tar; fi
     printf '  create directories: %s\n' "$(tr '\n' ' ' <"$transaction_root/planned-wiki-directories")"
     printf '  create markers: %s\n' "$(tr '\n' ' ' <"$transaction_root/planned-wiki-markers")"
+    create_gitignore=0
+    if gitignore_is_missing; then create_gitignore=1; preview_default_gitignore; fi
     printf '%s\n' '  excluded: unrelated files/staging, commit, push, tag, publication, and PATH changes'
     if [ "$dry_run" -eq 1 ]; then
         case ${transaction_root##*/} in intelli-repo-update.??????) rm -rf -- "$transaction_root" ;; esac
@@ -1726,6 +1760,7 @@ apply_update_command() {
 
     rollback_failed_update() {
         rollback_ok=1
+        recover_default_gitignore || rollback_ok=0
         for component in base-agent operator-agent wiki-agent; do
             component_path=$repository_root/.intelli-repo/$component
             [ -d "$rollback_root/$component.before" ] || continue
@@ -1773,6 +1808,7 @@ apply_update_command() {
     git -C "$repository_root" update-index --add --cacheinfo "160000,$readonly_operator_agent_commit,.intelli-repo/operator-agent"
     git -C "$repository_root" update-index --add --cacheinfo "160000,$readonly_wiki_agent_commit,.intelli-repo/wiki-agent"
     backfill_update_scaffold "$repository_root" "$rollback_root" || fail 'could not create missing generic wiki scaffold paths' "$readonly_exit_mutation"
+    if [ "$create_gitignore" -eq 1 ]; then create_default_gitignore; fi
     "$current_command" doctor --repo "$repository_root" >/dev/null || fail 'updated installation validation failed' "$readonly_exit_validation"
 
     command_after=$(digest_file "$current_command")
@@ -2011,6 +2047,19 @@ update_command() {
         printf 'Latest approved Intelli-Repo release: %s\n' "$requested_version"
     fi
     if [ "$requested_version" = "$readonly_distribution_version" ]; then
+        if gitignore_is_missing; then
+            printf 'Intelli-Repo %s is already installed exactly at %s\n' "$requested_version" "$repository_root"
+            preview_default_gitignore
+            [ "$dry_run" -eq 0 ] || return 0
+            approve_proposal "$approved" 'Create the proposed .gitignore? Type yes: '
+            create_default_gitignore
+            if ! "$repository_root/.intelli-repo/bin/intelli-repo" doctor --repo "$repository_root" >/dev/null; then
+                recover_default_gitignore || fail 'could not recover root .gitignore' "$readonly_exit_rollback"
+                fail 'installed state is unhealthy' "$readonly_exit_validation"
+            fi
+            printf '%s\n' 'Created root .gitignore.'
+            return
+        fi
         "$repository_root/.intelli-repo/bin/intelli-repo" doctor --repo "$repository_root" >/dev/null || fail 'installed state is unhealthy' "$readonly_exit_validation"
         printf 'Intelli-Repo %s is already installed exactly; no update required.\n' "$requested_version"
         return
@@ -2327,6 +2376,13 @@ install_command() {
     if [ "$new_repository" = false ] && validate_installation_core "$repository_root"; then
         if validate_wiki_scaffold "$repository_root"; then
             printf 'Intelli-Repo %s is already installed exactly at %s\n' "$readonly_distribution_version" "$repository_root"
+            if gitignore_is_missing; then
+                preview_default_gitignore
+                [ "$dry_run" -eq 0 ] || return 0
+                approve_proposal "$approved" 'Create the proposed .gitignore? Type yes: '
+                create_default_gitignore
+                printf '%s\n' 'Created root .gitignore.'
+            fi
             return
         fi
         repairing_scaffold=1
@@ -2423,6 +2479,7 @@ install_command() {
             printf 'intelli-repo: initialized Git repository retained for recoverability at %s\n' "$repository_root" >&2
         fi
         rollback_ok=1
+        recover_default_gitignore || rollback_ok=0
         for rollback_path in .intelli-repo/base-agent .intelli-repo/operator-agent .intelli-repo/wiki-agent; do
             [ ! -e "$repository_root/$rollback_path" ] || rollback_ok=0
             [ -z "$(git -C "$repository_root" ls-files --stage -- "$rollback_path" 2>/dev/null || true)" ] || rollback_ok=0
@@ -2463,6 +2520,8 @@ install_command() {
     printf '    .intelli-repo/wiki-agent @ %s from %s\n' "$readonly_wiki_agent_commit" "$wiki_agent_url"
     printf '%s\n' '  install command: .intelli-repo/bin/intelli-repo'
     printf '%s\n' '  update managed region: Makefile'
+    create_gitignore=0
+    if gitignore_is_missing; then create_gitignore=1; preview_default_gitignore; fi
     printf '%s\n' '  create user-owned directories if absent:'
     sed 's/|/ -> /; s/^/    move: /' "$transaction_root/knowledge-moves"
     sed 's/^/    /' "$transaction_root/planned-wiki-directories"
@@ -2530,6 +2589,7 @@ install_command() {
         git -C "$repository_root" submodule init -- .intelli-repo/base-agent .intelli-repo/operator-agent .intelli-repo/wiki-agent >/dev/null 2>&1 || fail 'could not register installed submodules' "$readonly_exit_mutation"
     fi
 
+    if [ "$create_gitignore" -eq 1 ]; then create_default_gitignore; fi
     validate_installation "$repository_root" || fail 'installed runtime validation failed' "$readonly_exit_validation"
     operation_id=$(date -u '+%Y%m%dT%H%M%SZ')-install-$$.yaml
     write_receipt "$repository_root/.intelli-repo/operations/$operation_id" success "$approval_kind" "$selection_context" "$new_repository" || fail 'could not record installation evidence' "$readonly_exit_validation"
