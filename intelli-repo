@@ -2,7 +2,7 @@
 set -eu
 
 readonly_knowledge_layout=1
-readonly_distribution_version='v0.1.0-beta.2.10'
+readonly_distribution_version='v0.1.0-beta.2.11'
 readonly_base_agent_commit='3bfd3a0c85d517f4119360fbe243eb6103ef97aa'
 readonly_operator_agent_commit='256a387a82d61c4aa06c6d824e7ba20c0b134a5f'
 readonly_wiki_agent_commit='a8b35907bd1c3e764bcd7e617c543ea14a7167b6'
@@ -1540,21 +1540,23 @@ acquire_update_command() {
     chmod 0600 "$acquisition_root/PROVENANCE.yaml" "$acquisition_root/SHA256SUMS"
     provenance_version=$(yaml_scalar distribution_version "$acquisition_root/PROVENANCE.yaml") || fail 'invalid update provenance' "$readonly_exit_preflight"
     [ "$provenance_version" = "$target_version" ] || fail 'requested update version does not match provenance' "$readonly_exit_compatibility"
-    expected_paths="CHANGELOG.md LICENSE PROVENANCE.yaml README.md SECURITY.md install.sh intelli-repo readme-banner.png release-notes/$target_version.md"
+    required_checksum_paths="intelli-repo PROVENANCE.yaml"
     checksum_paths=''
     while IFS= read -r checksum_line || [ -n "$checksum_line" ]; do
         printf '%s\n' "$checksum_line" | grep -Eq '^[0-9a-f]{64}  [A-Za-z0-9][A-Za-z0-9._/-]*$' || fail 'invalid update SHA256SUMS syntax or path' "$readonly_exit_preflight"
         checksum_digest=${checksum_line%%  *}
         checksum_path=${checksum_line#*  }
         case "$checksum_path" in /*|../*|*/../*|*/..|*//*|*/./*|*/.) fail "unsafe update checksum path: $checksum_path" "$readonly_exit_preflight" ;; esac
-        case " $expected_paths " in *" $checksum_path "*) ;; *) fail "unexpected update checksum path: $checksum_path" "$readonly_exit_preflight" ;; esac
         case " $checksum_paths " in *" $checksum_path "*) fail "duplicate update checksum path: $checksum_path" "$readonly_exit_preflight" ;; esac
         checksum_paths="$checksum_paths $checksum_path"
-        if [ "$checksum_path" = intelli-repo ]; then
-            [ "$(digest_file "$acquisition_root/intelli-repo")" = "$checksum_digest" ] || fail 'immutable update command checksum mismatch' "$readonly_exit_preflight"
-        fi
+        case "$checksum_path" in
+            intelli-repo|PROVENANCE.yaml)
+                [ "$(digest_file "$acquisition_root/$checksum_path")" = "$checksum_digest" ] ||
+                    fail "immutable artifact checksum mismatch: $checksum_path" "$readonly_exit_preflight"
+                ;;
+        esac
     done <"$acquisition_root/SHA256SUMS"
-    for expected_path in $expected_paths; do
+    for expected_path in $required_checksum_paths; do
         case " $checksum_paths " in *" $expected_path "*) ;; *) fail "missing update checksum path: $expected_path" "$readonly_exit_preflight" ;; esac
     done
 }

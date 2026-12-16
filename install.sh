@@ -1,10 +1,19 @@
 #!/bin/sh
 set -eu
 
-readonly_default_version='v0.1.0-beta.2.10'
+readonly_default_version='v0.1.0-beta.2.11'
 readonly_public_base='https://raw.githubusercontent.com/patricks-studio/intelli-repo'
-readonly_beta1_command_sha256='4fb7a041652599bccb41d55c5821a839aae4a96357d9366946ed5b3063c3d273'
-readonly_beta22_command_sha256='e2b0959e23ff415a9be555bd11d31ae096de0aacbc04f4e278206591fba63b14'
+
+# Published command digest, source version, and lifecycle protocol. Keep this
+# registry embedded so the pinned bootstrap can run as a standalone script.
+legacy_update_registry() {
+    cat <<'REGISTRY'
+4fb7a041652599bccb41d55c5821a839aae4a96357d9366946ed5b3063c3d273 v0.1.0-beta.1 1
+da1aebfdd8deca7cd67aff8ee8e5ce0debff93a0140f028e0c76c41d208eab54 v0.1.0-beta.2 1
+38ec7363eef7c1c19817ff48500e83a01e8ae9c93ff2941576f114b85a89f5bb v0.1.0-beta.2.1 1
+e2b0959e23ff415a9be555bd11d31ae096de0aacbc04f4e278206591fba63b14 v0.1.0-beta.2.2 1
+REGISTRY
+}
 
 fail() {
     printf 'intelli-repo bootstrap: %s\n' "$1" >&2
@@ -94,22 +103,23 @@ chmod 0600 "$bootstrap_directory/PROVENANCE.yaml" "$bootstrap_directory/SHA256SU
 provenance_version=$(yaml_scalar distribution_version "$bootstrap_directory/PROVENANCE.yaml")
 [ "$provenance_version" = "$version" ] || fail 'selected version does not match immutable provenance' 65
 
-expected_paths="CHANGELOG.md LICENSE PROVENANCE.yaml README.md SECURITY.md install.sh intelli-repo readme-banner.png release-notes/$version.md"
+required_checksum_paths="intelli-repo PROVENANCE.yaml"
 checksum_paths=''
 while IFS= read -r checksum_line || [ -n "$checksum_line" ]; do
     printf '%s\n' "$checksum_line" | grep -Eq '^[0-9a-f]{64}  [A-Za-z0-9][A-Za-z0-9._/-]*$' || fail 'invalid SHA256SUMS syntax or path' 65
     checksum_digest=${checksum_line%%  *}
     checksum_path=${checksum_line#*  }
     case "$checksum_path" in /*|../*|*/../*|*/..|*//*|*/./*|*/.) fail "unsafe checksum path: $checksum_path" 65 ;; esac
-    case " $expected_paths " in *" $checksum_path "*) ;; *) fail "unexpected checksum path: $checksum_path" 65 ;; esac
     case " $checksum_paths " in *" $checksum_path "*) fail "duplicate checksum path: $checksum_path" 65 ;; esac
     checksum_paths="$checksum_paths $checksum_path"
-    if [ "$checksum_path" = intelli-repo ]; then
-        actual_digest=$(digest_file "$bootstrap_directory/intelli-repo")
-        [ "$actual_digest" = "$checksum_digest" ] || fail 'immutable command checksum mismatch' 65
-    fi
+    case "$checksum_path" in
+        intelli-repo|PROVENANCE.yaml)
+            [ "$(digest_file "$bootstrap_directory/$checksum_path")" = "$checksum_digest" ] ||
+                fail "immutable artifact checksum mismatch: $checksum_path" 65
+            ;;
+    esac
 done <"$bootstrap_directory/SHA256SUMS"
-for expected_path in $expected_paths; do
+for expected_path in $required_checksum_paths; do
     case " $checksum_paths " in *" $expected_path "*) ;; *) fail "missing checksum path: $expected_path" 65 ;; esac
 done
 
@@ -128,10 +138,16 @@ legacy_from_version=''
 legacy_from_protocol=''
 if [ -f "$legacy_command" ] && [ ! -L "$legacy_command" ]; then
     legacy_command_sha256=$(digest_file "$legacy_command")
-    case "$legacy_command_sha256" in
-        "$readonly_beta1_command_sha256") legacy_from_version=v0.1.0-beta.1; legacy_from_protocol=1 ;;
-        "$readonly_beta22_command_sha256") legacy_from_version=v0.1.0-beta.2.2; legacy_from_protocol=1 ;;
-    esac
+    legacy_route=$(legacy_update_registry | awk -v digest="$legacy_command_sha256" '
+        $1 == digest { count++; route = $2 " " $3 }
+        END {
+            if (count > 1) exit 1
+            if (count == 1) print route
+        }') || fail 'legacy update registry contains duplicate command digests' 65
+    if [ -n "$legacy_route" ]; then
+        legacy_from_version=${legacy_route% *}
+        legacy_from_protocol=${legacy_route##* }
+    fi
 fi
 if [ -n "$legacy_from_version" ] && [ "$legacy_from_version" != "$version" ]; then
     INTELLI_REPO_BOOTSTRAP_VERSION=$version \

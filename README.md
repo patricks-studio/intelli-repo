@@ -4,27 +4,27 @@
 
 Intelli-Repo turns an ordinary Git repository into a structured, inspectable environment for doing valuable work—and improving how that work gets done. Knowledge stays close to the work it informs. Decisions and policies make direction explicit, while tasks turn intent into action. Evidence preserves what happened and why. Humans and agents collaborate in the same version-controlled space, keeping the journey from idea to outcome understandable, reusable, and continuously improvable.
 
-> **Beta status:** `v0.1.0-beta.2.10` is the current public beta. Its pre-1.0 compatibility contract may change in later releases.
+> **Beta status:** `v0.1.0-beta.2.11` is the current public beta. Its pre-1.0 compatibility contract may change in later releases.
 
-## Current release: v0.1.0-beta.2.10
+## Current release: v0.1.0-beta.2.11
 
-Migrate repository knowledge and default updates to the latest release
+Keep Intelli-Repo updates compatible as release manifests grow
 
-Date: 2026-12-16. Channel: beta. Profile: feature.
+Date: 2026-12-16. Channel: beta. Profile: fix.
 
 ### Highlights
 
-- Move the repository knowledge tree to knowledge/ and provide nine standard registers, including when empty.
-- Migrate existing wiki/ trees and rename legacy standard registers while preserving user content and repository-specific directories.
-- Run make intelli-repo-update to select the latest approved release and preview the change before approval. Use --version VERSION to select a specific release.
+- Allow additional well-formed release asset checksums while verifying the command and provenance against the selected immutable tag.
+- Recognize supported legacy installations by their exact published command digests and use the normal transactional upgrade path.
+- Exercise the beta 2.2 checksum failure and pinned-installer recovery before publication.
 
 ### Migration
 
-From an installation that requires an explicit version, run .intelli-repo/bin/intelli-repo update --version v0.1.0-beta.2.10 from the repository root. Review the proposed path moves before approval. Resolve colliding layouts before retrying.
+Use make intelli-repo-update on beta 2.10. If an older updater rejects a checksum entry, run the pinned v0.1.0-beta.2.11 installer with the same repository path and review the proposed update before approval.
 
 ### Rollback
 
-Use intelli-repo update --rollback OPERATION_ID to restore the captured layout and exact pins while the receipt is valid and the migrated tree still matches.
+Use intelli-repo update --rollback OPERATION_ID while the receipt is valid and the captured post-update state still matches.
 
 ### Known limitations
 
@@ -32,9 +32,9 @@ The beta compatibility contract may change. Dotenv support is Linux-only and sto
 
 ### Verification
 
-Checks cover fresh installation, legacy layout migration, prefix and root collision refusal, user content preservation, default update selection, exact version updates, and named rollback.
+Release checks cover fresh installation, checksum validation, exact legacy command recognition, pinned bootstrap migration, and preservation of existing inbox content.
 
-[Versioned release note](release-notes/v0.1.0-beta.2.10.md).
+[Versioned release note](release-notes/v0.1.0-beta.2.11.md).
 
 ## Install
 
@@ -49,7 +49,7 @@ The script on `main` points to one approved, immutable release. It does not sear
 To install the current beta from its immutable tag, use:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/patricks-studio/intelli-repo/v0.1.0-beta.2.10/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/patricks-studio/intelli-repo/v0.1.0-beta.2.11/install.sh | sh
 ```
 
 You can also use `--version VERSION` when you need an explicit immutable version. Before running versioned content, the bootstrap verifies the selected tag's provenance and checksums.
@@ -92,7 +92,7 @@ Unprefixed directories are repository-specific. Automation should name them expl
 
 On an approved migration, an existing `wiki/` tree moves to `knowledge/`. Existing unprefixed counterparts of standard directories gain the prefix. Extra directories and user content move with the root. The command refuses simultaneous roots, duplicate forms of a standard directory, and unsafe paths. Use the named update rollback to restore a captured legacy layout while the migrated tree still matches the receipt. Migrating updates need `tar` to verify that tree before rollback.
 
-Fresh installations create this layout. Updating an earlier installation does not move content from the old directory names; conversion of a populated legacy layout requires manual review.
+Fresh installations create this layout. When an earlier updater rejects a new checksum entry, run the pinned installer for the target release with the same repository path. An exact legacy installation recognized by the bootstrap receives the same migration preview and rollback protection.
 
 ## Runtime requirements
 

@@ -1,8 +1,8 @@
 schema_version: 1
-distribution_version: "v0.1.0-beta.2.10"
-source_revision: "820ce428ff9f3866a556bcc736f4a0ef8702e8bb"
-installer_revision: "820ce428ff9f3866a556bcc736f4a0ef8702e8bb"
-installer_sha256: "1c638529327b28afce501ed6c7c1f8af33b50c80deb0f8f4c8dd79fe94c8c113"
+distribution_version: "v0.1.0-beta.2.11"
+source_revision: "78d832d342fae7574151683ce96e47a36d8d3652"
+installer_revision: "78d832d342fae7574151683ce96e47a36d8d3652"
+installer_sha256: "f76a0307ec66ca765e1329c1408a2e67afae422c7dde54b73a004cfc7d80e7fe"
 components:
   base_agent: "3bfd3a0c85d517f4119360fbe243eb6103ef97aa"
   operator_agent: "256a387a82d61c4aa06c6d824e7ba20c0b134a5f"
