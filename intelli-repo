@@ -1,17 +1,18 @@
 #!/bin/sh
 set -eu
 
-readonly_distribution_version='v0.1.0-beta.2.9'
-readonly_base_agent_commit='a6d697c28238f2c2b3f5bbf3ce24f39e39c4ccaf'
-readonly_operator_agent_commit='49175ac1f1a7bf1e57c74d2d34c9567c916102d5'
-readonly_wiki_agent_commit='6c41f0b6392da82650a9112c0b2f9386b42c34c5'
+readonly_knowledge_layout=1
+readonly_distribution_version='v0.1.0-beta.2.10'
+readonly_base_agent_commit='3bfd3a0c85d517f4119360fbe243eb6103ef97aa'
+readonly_operator_agent_commit='256a387a82d61c4aa06c6d824e7ba20c0b134a5f'
+readonly_wiki_agent_commit='a8b35907bd1c3e764bcd7e617c543ea14a7167b6'
 readonly_supported_beta_1_base_agent_commit='9b3eec9f0566da3ace5ab0cb47d4c5a2dc1d9b0a'
 readonly_supported_beta_1_operator_agent_commit='e8aec0e5f88af5624aa12f37656c9ef7243f70ca'
 readonly_supported_beta_1_wiki_agent_commit='3543fdb11791fd2298c62bb41301bec628768501'
-readonly_base_agent_url='https://github.com/patrick-gitit/irp_base-agent.git'
-readonly_operator_agent_url='https://github.com/patrick-gitit/irp_operator-agent.git'
-readonly_wiki_agent_url='https://github.com/patrick-gitit/irp_wiki-agent.git'
-readonly_public_base='https://raw.githubusercontent.com/patrick-gitit/intelli-repo'
+readonly_base_agent_url='https://github.com/patricks-studio/irp_base-agent.git'
+readonly_operator_agent_url='https://github.com/patricks-studio/irp_operator-agent.git'
+readonly_wiki_agent_url='https://github.com/patricks-studio/irp_knowledge-agent.git'
+readonly_public_base='https://raw.githubusercontent.com/patricks-studio/intelli-repo'
 base_agent_url=$readonly_base_agent_url
 operator_agent_url=$readonly_operator_agent_url
 wiki_agent_url=$readonly_wiki_agent_url
@@ -49,7 +50,8 @@ Global commands:
   help         Show this help
 
 Common options are --repo PATH, --dry-run, and --yes. Install accepts --version
-VERSION. Update requires either --version VERSION or --rollback OPERATION_ID.
+VERSION. Update defaults to the latest approved release and also accepts
+--version VERSION or --rollback OPERATION_ID.
 Configure accepts repeatable --set-agent NAME=enabled|disabled plus explicit
 --set-secret-provider none|dotenv and --set-secret-name NAME. Uninstall accepts
 --purge-user-data only through its separate confirmation contract.
@@ -594,7 +596,7 @@ dotenv_read_command() {
         dotenv_refuse git-exposure
     fi
     git -C "$repository_root" check-ignore -q --no-index -- .intelli-repo/.env || dotenv_refuse git-exposure
-    for public_copy in "$repository_root/dist/intelli-repo/.intelli-repo/.env" "$repository_root/src/distribution/.intelli-repo/.env"; do
+    for public_copy in "$repository_root/submodules/intelli-repo/.intelli-repo/.env" "$repository_root/dist/intelli-repo/.intelli-repo/.env" "$repository_root/src/distribution/.intelli-repo/.env"; do
         [ ! -e "$public_copy" ] && [ ! -L "$public_copy" ] || dotenv_refuse public-tree-exposure
     done
 
@@ -756,6 +758,7 @@ preflight_runtime() {
     require_command head
     require_command mkdir
     require_command sed
+    require_command sort
     require_command mktemp
     require_command mv
     require_command rm
@@ -902,27 +905,26 @@ index_commit() {
 
 required_wiki_directories() {
     cat <<'EOF'
-wiki
-wiki/_inbox
-wiki/questions
-wiki/decisions
-wiki/findings
-wiki/proposals
-wiki/plans
-wiki/tasks
-wiki/logs
-wiki/_ingest
-wiki/_archive
-wiki/_capabilities
-wiki/_capabilities/policies
-wiki/_capabilities/skills
-wiki/_capabilities/tests
-wiki/_capabilities/tools
+knowledge
+knowledge/_inbox
+knowledge/_decisions
+knowledge/_findings
+knowledge/_proposals
+knowledge/_plans
+knowledge/_tasks
+knowledge/_logs
+knowledge/_archive
+knowledge/_capabilities
+knowledge/_capabilities/policies
+knowledge/_capabilities/skills
+knowledge/_capabilities/tests
+knowledge/_capabilities/tools
 EOF
 }
 
 validate_wiki_scaffold() {
     scaffold_root=$1
+    [ ! -e "$scaffold_root/wiki" ] && [ ! -L "$scaffold_root/wiki" ] || return 1
     required_wiki_directories | while IFS= read -r relative_path; do
         [ ! -L "$scaffold_root/$relative_path" ] || exit 1
         [ -d "$scaffold_root/$relative_path" ] || exit 1
@@ -980,16 +982,100 @@ validate_update_source_installation() {
     [ "$(grep -Fc '# END INTELLI-REPO MANAGED v1' "$source_root/Makefile" 2>/dev/null || true)" -eq 1 ] || return 1
 }
 
+# Each line is a fixed source and destination, relative to the repository.
+plan_knowledge_moves() (
+    move_root=$1
+    for name in wiki knowledge; do
+        [ ! -L "$move_root/$name" ] || fail "symlinked knowledge root: $name" "$readonly_exit_preflight"
+        [ ! -e "$move_root/$name" ] || [ -d "$move_root/$name" ] || fail "knowledge root is not a directory: $name" "$readonly_exit_preflight"
+    done
+    existing_root=knowledge
+    if [ -d "$move_root/wiki" ]; then
+        [ ! -e "$move_root/knowledge" ] || fail 'both wiki and knowledge roots exist' "$readonly_exit_preflight"
+        existing_root=wiki
+        printf '%s\n' 'wiki|knowledge'
+    fi
+    for name in archive capabilities decisions findings inbox logs plans proposals tasks; do
+        for path in "$name" "_$name"; do
+            [ ! -L "$move_root/$existing_root/$path" ] || fail "symlinked knowledge register: $existing_root/$path" "$readonly_exit_preflight"
+            [ ! -e "$move_root/$existing_root/$path" ] || [ -d "$move_root/$existing_root/$path" ] ||
+                fail "knowledge register is not a directory: $existing_root/$path" "$readonly_exit_preflight"
+        done
+        [ -d "$move_root/$existing_root/$name" ] || continue
+        [ ! -e "$move_root/$existing_root/_$name" ] ||
+            fail "both knowledge register forms exist: $existing_root/$name and _$name" "$readonly_exit_preflight"
+        printf 'knowledge/%s|knowledge/_%s\n' "$name" "$name"
+    done
+)
+
+apply_knowledge_moves() (
+    move_root=$1
+    move_file=$2
+    direction=$3
+    [ -f "$move_file" ] || return 0
+    if [ "$direction" = reverse ]; then
+        awk '{ line[NR] = $0 } END { for (i = NR; i > 0; i--) print line[i] }' "$move_file"
+    else
+        cat "$move_file"
+    fi | while IFS='|' read -r source target; do
+        case "$source|$target" in
+            'wiki|knowledge') ;;
+            *)
+                case "$source" in
+                    knowledge/archive|knowledge/capabilities|knowledge/decisions|knowledge/findings|knowledge/inbox|knowledge/logs|knowledge/plans|knowledge/proposals|knowledge/tasks) ;;
+                    *) exit 1 ;;
+                esac
+                [ "$target" = "knowledge/_${source#knowledge/}" ] || exit 1
+                ;;
+        esac
+        if [ "$direction" = reverse ]; then
+            swap=$source
+            source=$target
+            target=$swap
+            # An interrupted forward move may have left the root at wiki.
+            if [ "$source" != knowledge ] && [ ! -e "$move_root/knowledge" ] && [ -d "$move_root/wiki" ]; then
+                continue
+            fi
+        fi
+        [ ! -L "$move_root/$source" ] && [ ! -L "$move_root/$target" ] || exit 1
+        if [ ! -e "$move_root/$source" ] && [ -d "$move_root/$target" ]; then
+            continue
+        fi
+        [ -d "$move_root/$source" ] && [ ! -e "$move_root/$target" ] || exit 1
+        mv "$move_root/$source" "$move_root/$target" || exit 1
+    done
+)
+
+knowledge_tree_digest() (
+    cd "$1" || return 1
+    # Include modes, links, untracked content, and empty directories.
+    tar -cf "$2" knowledge || return 1
+    digest_file "$2"
+)
+
 prepare_update_scaffold() {
     scaffold_repository=$1
     scaffold_payload=$2
+    plan_knowledge_moves "$scaffold_repository" >"$scaffold_payload/knowledge-moves" || return "$?"
     : >"$scaffold_payload/wiki-scaffold.before"
     : >"$scaffold_payload/created-wiki-directories"
     : >"$scaffold_payload/created-wiki-markers"
     : >"$scaffold_payload/planned-wiki-directories"
     : >"$scaffold_payload/planned-wiki-markers"
+    scaffold_existing_root=knowledge
+    if grep -Fqx 'wiki|knowledge' "$scaffold_payload/knowledge-moves"; then
+        scaffold_existing_root=wiki
+    fi
     required_wiki_directories | while IFS= read -r relative_path; do
-        target_path=$scaffold_repository/$relative_path
+        existing_path=$relative_path
+        while IFS='|' read -r move_source move_target; do
+            [ "$move_target" != knowledge ] || continue
+            case "$relative_path" in
+                "$move_target"|"$move_target/"*)
+                    existing_path=$move_source${relative_path#"$move_target"} ;;
+            esac
+        done <"$scaffold_payload/knowledge-moves"
+        target_path=$scaffold_repository/$scaffold_existing_root${existing_path#knowledge}
         marker_path=$target_path/.gitkeep
         [ ! -L "$target_path" ] || fail "symlinked required wiki path is prohibited: $relative_path" "$readonly_exit_preflight"
         [ ! -e "$target_path" ] || [ -d "$target_path" ] || fail "required wiki path is not a directory: $relative_path" "$readonly_exit_preflight"
@@ -1008,16 +1094,21 @@ prepare_update_scaffold() {
 backfill_update_scaffold() {
     scaffold_repository=$1
     scaffold_payload=$2
+    apply_knowledge_moves "$scaffold_repository" "$scaffold_payload/knowledge-moves" forward || return 1
+    while IFS='|' read -r relative_path before_directory before_marker; do
+        target_path=$scaffold_repository/$relative_path
+        if [ "$before_directory" = absent ] && [ ! -e "$target_path" ]; then
+            mkdir "$target_path" || return 1
+            printf '%s\n' "$relative_path" >>"$scaffold_payload/created-wiki-directories" || return 1
+        fi
+    done <"$scaffold_payload/wiki-scaffold.before"
     while IFS='|' read -r relative_path before_directory before_marker; do
         target_path=$scaffold_repository/$relative_path
         marker_path=$target_path/.gitkeep
-        if [ "$before_directory" = absent ]; then
-            mkdir -p "$target_path" || return 1
-            printf '%s\n' "$relative_path" >>"$scaffold_payload/created-wiki-directories"
-        fi
-        if [ "$before_marker" = absent ] && [ -z "$(find "$target_path" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
-            : >"$marker_path" || return 1
-            printf '%s/.gitkeep\n' "$relative_path" >>"$scaffold_payload/created-wiki-markers"
+        if [ "$before_marker" = absent ] && [ ! -e "$marker_path" ] &&
+           [ -z "$(find "$target_path" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+            (set -C; : >"$marker_path") || return 1
+            printf '%s/.gitkeep\n' "$relative_path" >>"$scaffold_payload/created-wiki-markers" || return 1
         fi
     done <"$scaffold_payload/wiki-scaffold.before"
 }
@@ -1045,6 +1136,7 @@ remove_created_update_scaffold() {
             fi
         done
     fi
+    apply_knowledge_moves "$scaffold_repository" "$scaffold_payload/knowledge-moves" reverse
 }
 
 append_update_scaffold_receipt() {
@@ -1053,9 +1145,11 @@ append_update_scaffold_receipt() {
     created_directories=$(tr '\n' ' ' <"$scaffold_payload/created-wiki-directories")
     created_markers=$(tr '\n' ' ' <"$scaffold_payload/created-wiki-markers")
     cat >>"$receipt_file" <<EOF
-migration_schema: "generic-wiki-scaffold-v1"
+migration_schema: "$([ -f "$scaffold_payload/knowledge-moves" ] && printf knowledge-directory-v1 || printf generic-wiki-scaffold-v1)"
 migration_created_directories: $(yaml_path_list "$created_directories")
 migration_created_markers: $(yaml_path_list "$created_markers")
+knowledge_moves: $(yaml_path_list "$(if [ -f "$scaffold_payload/knowledge-moves" ]; then tr '\n' ' ' <"$scaffold_payload/knowledge-moves"; fi)")
+knowledge_moves_sha256: "$([ ! -f "$scaffold_payload/knowledge-moves" ] || digest_file "$scaffold_payload/knowledge-moves")"
 EOF
 }
 
@@ -1116,9 +1210,10 @@ components:
   operator_agent: "$readonly_operator_agent_commit"
   wiki_agent: "$readonly_wiki_agent_commit"
 git_index_changes_disclosed: true
-proposed_user_directories: ["wiki/_inbox", "wiki/questions", "wiki/decisions", "wiki/findings", "wiki/proposals", "wiki/plans", "wiki/tasks", "wiki/logs", "wiki/_ingest", "wiki/_archive", "wiki/_capabilities/policies", "wiki/_capabilities/skills", "wiki/_capabilities/tests", "wiki/_capabilities/tools", "workspace"]
+proposed_user_directories: $(yaml_path_list "$(required_wiki_directories | tr '\n' ' ') workspace")
 created_user_directories: $(yaml_path_list "$created_user_directories")
 created_wiki_markers: $(yaml_path_list "$created_wiki_markers")
+knowledge_moves: $(yaml_path_list "$(tr '\n' ' ' <"$transaction_root/knowledge-moves")")
 publication_performed: false
 EOF
 }
@@ -1567,7 +1662,10 @@ apply_update_command() {
     [ ! -e "$rollback_root" ] && [ ! -e "$receipt_file" ] || fail 'update operation identifier collision' "$readonly_exit_preflight"
     transaction_root=$(mktemp -d "${TMPDIR:-/tmp}/intelli-repo-update.XXXXXX") || fail 'could not create update transaction' "$readonly_exit_preflight"
     mkdir -p "$transaction_root/stage"
-    prepare_update_scaffold "$repository_root" "$transaction_root"
+    if ! prepare_update_scaffold "$repository_root" "$transaction_root"; then
+        rm -rf -- "$transaction_root"
+        fail 'knowledge update preflight failed' "$readonly_exit_preflight"
+    fi
     managed_make_region >"$transaction_root/make.region"
     render_makefile "$repository_root/Makefile" "$transaction_root/Makefile.after" "$transaction_root/make.region"
     cp -p "$repository_root/.gitmodules" "$transaction_root/gitmodules.working.after"
@@ -1597,7 +1695,9 @@ apply_update_command() {
     printf '  operator-agent: %s -> %s\n' "$before_operator" "$readonly_operator_agent_commit"
     printf '  wiki-agent: %s -> %s\n' "$before_wiki" "$readonly_wiki_agent_commit"
     printf '  rollback operation: %s.yaml\n' "$operation_id"
-    printf '%s\n' '  migration: generic wiki scaffold repair (missing paths only)'
+    printf '%s\n' '  migration: knowledge directory conventions'
+    sed 's/|/ -> /; s/^/    move: /' "$transaction_root/knowledge-moves"
+    if [ -s "$transaction_root/knowledge-moves" ]; then require_command tar; fi
     printf '  create directories: %s\n' "$(tr '\n' ' ' <"$transaction_root/planned-wiki-directories")"
     printf '  create markers: %s\n' "$(tr '\n' ' ' <"$transaction_root/planned-wiki-markers")"
     printf '%s\n' '  excluded: unrelated files/staging, commit, push, tag, publication, and PATH changes'
@@ -1617,7 +1717,7 @@ apply_update_command() {
     else
         : >"$rollback_root/configuration-was-absent"
     fi
-    cp -p "$transaction_root/wiki-scaffold.before" "$rollback_root/wiki-scaffold.before"
+    cp -p "$transaction_root/wiki-scaffold.before" "$transaction_root/knowledge-moves" "$rollback_root/"
     : >"$rollback_root/created-wiki-directories"
     : >"$rollback_root/created-wiki-markers"
     transaction_active=1
@@ -1626,8 +1726,9 @@ apply_update_command() {
         rollback_ok=1
         for component in base-agent operator-agent wiki-agent; do
             component_path=$repository_root/.intelli-repo/$component
-            case "$component_path" in "$repository_root/.intelli-repo/"*) rm -rf -- "$component_path" ;; *) rollback_ok=0 ;; esac
-            [ ! -d "$rollback_root/$component.before" ] || mv "$rollback_root/$component.before" "$component_path" || rollback_ok=0
+            [ -d "$rollback_root/$component.before" ] || continue
+            rm -rf -- "$component_path" || { rollback_ok=0; continue; }
+            mv "$rollback_root/$component.before" "$component_path" || rollback_ok=0
         done
         cp -p "$rollback_root/intelli-repo.before" "$current_command" || rollback_ok=0
         cp -p "$rollback_root/Makefile.before" "$repository_root/Makefile" || rollback_ok=0
@@ -1678,6 +1779,10 @@ apply_update_command() {
     modules_index_after=$(git -C "$repository_root" rev-parse :.gitmodules)
     if [ -f "$repository_root/repo-agent-config.yaml" ]; then config_after=$(digest_file "$repository_root/repo-agent-config.yaml"); else config_after=absent; fi
     write_update_receipt "$receipt_file" update success "$approval_kind" "$from_version" "$readonly_distribution_version" "$rollback_name" "$command_after" "$make_after" "$modules_after" "$modules_index_after" "$config_after" "$before_base" "$before_operator" "$before_wiki" "$readonly_base_agent_commit" "$readonly_operator_agent_commit" "$readonly_wiki_agent_commit" || fail 'could not record update evidence' "$readonly_exit_validation"
+    if [ -s "$rollback_root/knowledge-moves" ]; then
+        knowledge_digest=$(knowledge_tree_digest "$repository_root" "$transaction_root/knowledge.tar") || fail 'could not fingerprint migrated knowledge' "$readonly_exit_validation"
+        printf 'knowledge_after_sha256: "%s"\n' "$knowledge_digest" >>"$receipt_file"
+    fi
     append_update_scaffold_receipt "$receipt_file" "$rollback_root" || fail 'could not record scaffold migration evidence' "$readonly_exit_validation"
     transaction_active=0
     trap - EXIT HUP INT TERM
@@ -1743,6 +1848,23 @@ rollback_update_command() {
     [ "$(index_commit "$repository_root" .intelli-repo/wiki-agent 2>/dev/null || true)" = "$after_wiki" ] || fail 'wiki-agent pin changed after update' "$readonly_exit_compatibility"
     "$current_command" doctor --repo "$repository_root" >/dev/null || fail 'current installation is unhealthy; refusing rollback' "$readonly_exit_validation"
 
+    if [ "$(yaml_scalar migration_schema "$receipt_file" 2>/dev/null || true)" = knowledge-directory-v1 ]; then
+        [ -f "$rollback_root/knowledge-moves" ] && [ ! -L "$rollback_root/knowledge-moves" ] ||
+            fail 'missing or symlinked knowledge move record' "$readonly_exit_preflight"
+        expected_moves=$(receipt_scalar knowledge_moves_sha256 "$receipt_file")
+        [ "$(digest_file "$rollback_root/knowledge-moves")" = "$expected_moves" ] ||
+            fail 'knowledge move record differs from the update receipt' "$readonly_exit_preflight"
+        if [ -s "$rollback_root/knowledge-moves" ]; then
+            require_command tar
+            expected_knowledge=$(receipt_scalar knowledge_after_sha256 "$receipt_file")
+            knowledge_snapshot=$(mktemp "${TMPDIR:-/tmp}/intelli-repo-knowledge.XXXXXX") || fail 'could not inspect migrated knowledge' "$readonly_exit_preflight"
+            actual_knowledge=$(knowledge_tree_digest "$repository_root" "$knowledge_snapshot") || actual_knowledge=''
+            rm -f -- "$knowledge_snapshot"
+            digest_valid "$expected_knowledge" && [ "$actual_knowledge" = "$expected_knowledge" ] ||
+                fail 'knowledge changed after the named update; refusing rollback' "$readonly_exit_compatibility"
+        fi
+    fi
+
     printf '%s\n' 'Intelli-Repo named rollback proposal'
     printf '  target: %s\n' "$repository_root"
     printf '  source operation: %s\n' "$receipt_name"
@@ -1772,8 +1894,11 @@ rollback_update_command() {
         restore_ok=1
         for component in base-agent operator-agent wiki-agent; do
             component_path=$repository_root/.intelli-repo/$component
-            [ ! -d "$component_path" ] || mv "$component_path" "$rollback_root/$component.before" || restore_ok=0
-            [ ! -d "$recovery_root/$component.before" ] || mv "$recovery_root/$component.before" "$component_path" || restore_ok=0
+            [ -d "$recovery_root/$component.before" ] || continue
+            if [ -d "$component_path" ]; then
+                mv "$component_path" "$rollback_root/$component.before" || { restore_ok=0; continue; }
+            fi
+            mv "$recovery_root/$component.before" "$component_path" || restore_ok=0
         done
         cp -p "$recovery_root/intelli-repo.before" "$current_command" || restore_ok=0
         cp -p "$recovery_root/Makefile.before" "$repository_root/Makefile" || restore_ok=0
@@ -1846,46 +1971,60 @@ update_command() {
     dry_run=0
     approved=0
     approval_kind=tty
+    selection_context=explicit-update
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --repo) [ "$#" -ge 2 ] || fail '--repo requires a value'; requested_repository=$2; shift 2 ;;
-            --version) [ "$#" -ge 2 ] || fail '--version requires a value'; requested_version=$2; shift 2 ;;
-            --rollback) [ "$#" -ge 2 ] || fail '--rollback requires an operation ID'; requested_rollback=$2; shift 2 ;;
+            --version) [ "$#" -ge 2 ] && [ -n "$2" ] || fail '--version requires a value'; requested_version=$2; shift 2 ;;
+            --rollback) [ "$#" -ge 2 ] && [ -n "$2" ] || fail '--rollback requires an operation ID'; requested_rollback=$2; shift 2 ;;
             --dry-run) dry_run=1; shift ;;
             --yes) approved=1; approval_kind=explicit-yes; shift ;;
-            --help|-h) printf '%s\n' 'Usage: intelli-repo update [--repo PATH] (--version VERSION | --rollback OPERATION_ID) [--dry-run] [--yes]'; return ;;
+            --help|-h) printf '%s\n' 'Usage: intelli-repo update [--repo PATH] [--version VERSION | --rollback OPERATION_ID] [--dry-run] [--yes]'; return ;;
             *) fail "unknown update argument: $1" ;;
         esac
     done
     [ -z "$requested_version" ] || [ -z "$requested_rollback" ] || fail '--version and --rollback are mutually exclusive'
-    [ -n "$requested_version$requested_rollback" ] || fail 'update requires --version or --rollback'
     preflight_runtime
     resolve_installed_repository "$requested_repository"
     if [ -n "$requested_rollback" ]; then
         rollback_update_command "$repository_root" "$requested_rollback" "$dry_run" "$approved" "$approval_kind"
         return
     fi
-    semver_valid "$requested_version" || fail "invalid version: $requested_version"
+    [ -z "$requested_version" ] || semver_valid "$requested_version" || fail "invalid version: $requested_version"
     installed_version=$("$repository_root/.intelli-repo/bin/intelli-repo" version 2>/dev/null || true)
     [ "$installed_version" = "$readonly_distribution_version" ] || fail 'invoked command does not match the installed version' "$readonly_exit_compatibility"
-    if [ "$requested_version" = "$readonly_distribution_version" ]; then
-        "$repository_root/.intelli-repo/bin/intelli-repo" doctor --repo "$repository_root" >/dev/null || fail 'installed state is unhealthy' "$readonly_exit_validation"
-        printf 'Intelli-Repo %s is already installed exactly; no update required.\n' "$requested_version"
-        return
-    fi
     acquisition_root=$(mktemp -d "${TMPDIR:-/tmp}/intelli-repo-update-acquire.XXXXXX") || fail 'could not create update acquisition directory' "$readonly_exit_preflight"
     cleanup_acquisition() {
         case ${acquisition_root##*/} in intelli-repo-update-acquire.??????) rm -rf -- "$acquisition_root" ;; esac
     }
     trap cleanup_acquisition EXIT HUP INT TERM
+    if [ -z "$requested_version" ]; then
+        selection_context=latest-update
+        curl -fsSL "$readonly_public_base/main/PROVENANCE.yaml" -o "$acquisition_root/latest-provenance.yaml" ||
+            fail 'could not resolve the latest approved release' "$readonly_exit_preflight"
+        requested_version=$(yaml_scalar distribution_version "$acquisition_root/latest-provenance.yaml") ||
+            fail 'latest release provenance is missing or ambiguous' "$readonly_exit_preflight"
+        semver_valid "$requested_version" ||
+            fail 'latest release provenance contains an invalid version' "$readonly_exit_preflight"
+        printf 'Latest approved Intelli-Repo release: %s\n' "$requested_version"
+    fi
+    if [ "$requested_version" = "$readonly_distribution_version" ]; then
+        "$repository_root/.intelli-repo/bin/intelli-repo" doctor --repo "$repository_root" >/dev/null || fail 'installed state is unhealthy' "$readonly_exit_validation"
+        printf 'Intelli-Repo %s is already installed exactly; no update required.\n' "$requested_version"
+        return
+    fi
     acquire_update_command "$requested_version" "$acquisition_root"
+    if [ -d "$repository_root/knowledge" ] &&
+       ! grep -Fqx 'readonly_knowledge_layout=1' "$acquisition_root/intelli-repo"; then
+        fail 'target release cannot use the knowledge layout; use named rollback to restore a legacy layout' "$readonly_exit_compatibility"
+    fi
     set -- _apply-update --repo "$repository_root" --from-version "$readonly_distribution_version" --from-protocol "$readonly_lifecycle_protocol"
     [ "$dry_run" -eq 0 ] || set -- "$@" --dry-run
     [ "$approved" -eq 0 ] || set -- "$@" --yes
     INTELLI_REPO_BOOTSTRAP_VERSION=$requested_version \
     INTELLI_REPO_BOOTSTRAP_PROVENANCE=$acquisition_root/PROVENANCE.yaml \
     INTELLI_REPO_BOOTSTRAP_CHECKSUMS=$acquisition_root/SHA256SUMS \
-    INTELLI_REPO_BOOTSTRAP_SELECTION=explicit-update \
+    INTELLI_REPO_BOOTSTRAP_SELECTION=$selection_context \
         "$acquisition_root/intelli-repo" "$@"
     update_result=$?
     trap - EXIT HUP INT TERM
@@ -1974,10 +2113,10 @@ uninstall_command() {
     done
 
     if [ "$purge_user_data" -eq 1 ]; then
-        [ ! -L "$repository_root/wiki" ] || fail 'symlinked purge target is prohibited: wiki' "$readonly_exit_preflight"
+        [ ! -L "$repository_root/knowledge" ] || fail 'symlinked purge target is prohibited: knowledge' "$readonly_exit_preflight"
         [ ! -L "$repository_root/workspace" ] || fail 'symlinked purge target is prohibited: workspace' "$readonly_exit_preflight"
         [ ! -e "$repository_root/repo-agent-config.yaml" ] || [ -f "$repository_root/repo-agent-config.yaml" ] || fail 'purge target is not a regular configuration file' "$readonly_exit_preflight"
-        [ ! -e "$repository_root/wiki" ] || [ -d "$repository_root/wiki" ] || fail 'purge target is not a directory: wiki' "$readonly_exit_preflight"
+        [ ! -e "$repository_root/knowledge" ] || [ -d "$repository_root/knowledge" ] || fail 'purge target is not a directory: knowledge' "$readonly_exit_preflight"
         [ ! -e "$repository_root/workspace" ] || [ -d "$repository_root/workspace" ] || fail 'purge target is not a directory: workspace' "$readonly_exit_preflight"
     fi
 
@@ -1988,11 +2127,11 @@ uninstall_command() {
     printf '%s\n' '  remove exact managed region: Makefile'
     printf '%s\n' '  preserve: repository history, unrelated files, unrelated staging, unrelated submodules, and bytes outside managed markers'
     if [ "$purge_user_data" -eq 0 ]; then
-        printf '%s\n' '  preserve unchanged: repo-agent-config.yaml, .intelli-repo/.env when present, wiki/, and workspace/'
+        printf '%s\n' '  preserve unchanged: repo-agent-config.yaml, .intelli-repo/.env when present, knowledge/, and workspace/'
     else
         printf '%s\n' '  destructive purge targets:'
         [ ! -e "$repository_root/repo-agent-config.yaml" ] || printf '%s\n' '    repo-agent-config.yaml'
-        [ ! -e "$repository_root/wiki" ] || printf '%s\n' '    wiki/'
+        [ ! -e "$repository_root/knowledge" ] || printf '%s\n' '    knowledge/'
         [ ! -e "$repository_root/workspace" ] || printf '%s\n' '    workspace/'
         [ "$dotenv_present" = false ] || printf '%s\n' '    .intelli-repo/.env'
         printf '%s\n' '  recovery: available during mutation; deleted user data is not recoverable from Intelli-Repo after success'
@@ -2027,7 +2166,7 @@ uninstall_command() {
         elif [ "$dotenv_staged" -eq 1 ] && [ -f "$transaction_root/dotenv.preserved" ]; then
             mv "$transaction_root/dotenv.preserved" "$repository_root/.intelli-repo/.env" || rollback_ok=0
         fi
-        for purge_path in repo-agent-config.yaml wiki workspace; do
+        for purge_path in repo-agent-config.yaml knowledge workspace; do
             if [ -e "$transaction_root/purge/$purge_path" ]; then
                 [ ! -e "$repository_root/$purge_path" ] || rollback_ok=0
                 mv "$transaction_root/purge/$purge_path" "$repository_root/$purge_path" || rollback_ok=0
@@ -2083,7 +2222,7 @@ uninstall_command() {
     done
     if [ "$purge_user_data" -eq 1 ]; then
         mkdir "$transaction_root/purge"
-        for purge_path in repo-agent-config.yaml wiki workspace; do
+        for purge_path in repo-agent-config.yaml knowledge workspace; do
             [ ! -e "$repository_root/$purge_path" ] || mv "$repository_root/$purge_path" "$transaction_root/purge/$purge_path" || fail "could not stage purge target: $purge_path" "$readonly_exit_mutation"
         done
     fi
@@ -2113,7 +2252,7 @@ uninstall_command() {
         [ -z "$(submodule_entry_for_path "$repository_root/.gitmodules" ".intelli-repo/$component" 2>/dev/null || true)" ] || fail "owned .gitmodules entry remains after uninstall: $component" "$readonly_exit_validation"
     done
     if [ "$purge_user_data" -eq 1 ]; then
-        for purge_path in repo-agent-config.yaml wiki workspace; do [ ! -e "$repository_root/$purge_path" ] || fail "purge target remains: $purge_path" "$readonly_exit_validation"; done
+        for purge_path in repo-agent-config.yaml knowledge workspace; do [ ! -e "$repository_root/$purge_path" ] || fail "purge target remains: $purge_path" "$readonly_exit_validation"; done
     fi
 
     transaction_active=0
@@ -2123,7 +2262,7 @@ uninstall_command() {
     if [ "$purge_user_data" -eq 0 ]; then
         printf '%s\n' 'User configuration, dotenv file when present, and data were preserved unchanged.'
     else
-        printf '%s\n' 'Purged repo-agent-config.yaml, wiki/, and workspace/ where present; Intelli-Repo recovery is no longer available.'
+        printf '%s\n' 'Purged repo-agent-config.yaml, knowledge/, and workspace/ where present; Intelli-Repo recovery is no longer available.'
     fi
     printf '%s\n' 'Review the working tree and explicitly staged integration removals before committing.'
 }
@@ -2180,13 +2319,7 @@ install_command() {
     done
     [ ! -e "$repository_root/.intelli-repo" ] || [ -d "$repository_root/.intelli-repo" ] || fail 'installed substrate path is not a directory' "$readonly_exit_preflight"
     [ ! -e "$repository_root/workspace" ] || [ -d "$repository_root/workspace" ] || fail 'workspace path is not a directory' "$readonly_exit_preflight"
-    required_wiki_directories | while IFS= read -r relative_path; do
-        [ ! -L "$repository_root/$relative_path" ] || fail "symlinked required wiki path is prohibited: $relative_path" "$readonly_exit_preflight"
-        [ ! -e "$repository_root/$relative_path" ] || [ -d "$repository_root/$relative_path" ] || fail "required wiki path is not a directory: $relative_path" "$readonly_exit_preflight"
-        marker_path=$repository_root/$relative_path/.gitkeep
-        [ ! -L "$marker_path" ] || fail "symlinked wiki marker is prohibited: $relative_path/.gitkeep" "$readonly_exit_preflight"
-        [ ! -e "$marker_path" ] || [ -f "$marker_path" ] || fail "wiki marker path is not a regular file: $relative_path/.gitkeep" "$readonly_exit_preflight"
-    done
+    plan_knowledge_moves "$repository_root" >/dev/null
 
     repairing_scaffold=0
     if [ "$new_repository" = false ] && validate_installation_core "$repository_root"; then
@@ -2228,6 +2361,10 @@ install_command() {
     fi
 
     transaction_root=$(mktemp -d "${TMPDIR:-/tmp}/intelli-repo-install.XXXXXX") || fail 'could not create transaction directory' "$readonly_exit_preflight"
+    if ! prepare_update_scaffold "$repository_root" "$transaction_root"; then
+        rm -rf -- "$transaction_root"
+        fail 'knowledge installation preflight failed' "$readonly_exit_preflight"
+    fi
     transaction_active=0
     mutation_started=0
     initialized_repository=0
@@ -2237,9 +2374,7 @@ install_command() {
     created_wiki_markers=''
     workspace_existed=0
     [ ! -d "$repository_root/workspace" ] || workspace_existed=1
-    for relative_path in $(required_wiki_directories); do
-        [ -d "$repository_root/$relative_path" ] || created_user_directories="$created_user_directories $relative_path"
-    done
+    created_user_directories=$(tr '\n' ' ' <"$transaction_root/planned-wiki-directories")
     [ -d "$repository_root/workspace" ] || created_user_directories="$created_user_directories workspace"
     mkdir -p "$transaction_root/stage"
     [ ! -e "$repository_root/Makefile" ] || { cp -p "$repository_root/Makefile" "$transaction_root/Makefile.before"; makefile_existed=1; }
@@ -2276,15 +2411,10 @@ install_command() {
                 git -C "$repository_root" update-index --force-remove -- .gitmodules >/dev/null 2>&1 || true
             fi
         fi
-        for marker_path in $created_wiki_markers; do
-            [ -f "$repository_root/$marker_path" ] && [ ! -s "$repository_root/$marker_path" ] && rm -f -- "$repository_root/$marker_path" || true
-        done
-        for rollback_directory in \
-            wiki/_capabilities/tools wiki/_capabilities/tests wiki/_capabilities/skills wiki/_capabilities/policies wiki/_capabilities \
-            wiki/_archive wiki/_ingest wiki/logs wiki/tasks wiki/plans wiki/proposals wiki/findings wiki/decisions wiki/questions wiki/_inbox wiki
-        do
-            case " $created_user_directories " in *" $rollback_directory "*) rmdir "$repository_root/$rollback_directory" 2>/dev/null || true ;; esac
-        done
+        if ! remove_created_update_scaffold "$repository_root" "$transaction_root" "$transaction_root/scaffold-recovery"; then
+            printf '%s\n' 'Intelli-Repo: knowledge recovery failed' >&2
+            return "$readonly_exit_rollback"
+        fi
         if [ "$workspace_existed" -eq 0 ]; then rmdir "$repository_root/workspace" 2>/dev/null || true; fi
         if [ "$repairing_scaffold" -eq 0 ]; then rmdir "$repository_root/.intelli-repo/bin" "$repository_root/.intelli-repo/operations" "$repository_root/.intelli-repo" 2>/dev/null || true; fi
         if [ "$initialized_repository" -eq 1 ]; then
@@ -2332,7 +2462,8 @@ install_command() {
     printf '%s\n' '  install command: .intelli-repo/bin/intelli-repo'
     printf '%s\n' '  update managed region: Makefile'
     printf '%s\n' '  create user-owned directories if absent:'
-    required_wiki_directories | sed 's/^/    /'
+    sed 's/|/ -> /; s/^/    move: /' "$transaction_root/knowledge-moves"
+    sed 's/^/    /' "$transaction_root/planned-wiki-directories"
     printf '%s\n' '    workspace'
     printf '%s\n' '  add nonsemantic .gitkeep only to otherwise-empty wiki directories where absent'
     printf '%s\n' '  configuration: repo-agent-config.yaml remains absent or unchanged'
@@ -2369,17 +2500,9 @@ install_command() {
         chmod 0755 "$repository_root/.intelli-repo/bin/intelli-repo" || fail 'could not set command mode' "$readonly_exit_mutation"
         cp -p "$transaction_root/Makefile.after" "$repository_root/Makefile" || fail 'could not update managed Makefile region' "$readonly_exit_mutation"
     fi
-    required_wiki_directories | while IFS= read -r relative_path; do
-        mkdir -p "$repository_root/$relative_path" || exit 1
-    done || fail 'could not create complete generic wiki scaffold' "$readonly_exit_mutation"
+    backfill_update_scaffold "$repository_root" "$transaction_root" || fail 'could not provision knowledge directories' "$readonly_exit_mutation"
+    created_wiki_markers=$(tr '\n' ' ' <"$transaction_root/created-wiki-markers")
     mkdir -p "$repository_root/workspace" || fail 'could not create workspace directory' "$readonly_exit_mutation"
-    for relative_path in $(required_wiki_directories); do
-        marker_path=$repository_root/$relative_path/.gitkeep
-        if [ ! -e "$marker_path" ] && [ -z "$(find "$repository_root/$relative_path" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null || true)" ]; then
-            : >"$marker_path" || fail 'could not preserve empty wiki directories with markers' "$readonly_exit_mutation"
-            created_wiki_markers="$created_wiki_markers $relative_path/.gitkeep"
-        fi
-    done
 
     if [ "$repairing_scaffold" -eq 0 ]; then for component_record in \
         "base-agent|$readonly_base_agent_commit|$base_agent_url" \
@@ -2533,7 +2656,7 @@ capability_find_installed() {
     capability_found_agent=''
     capability_found_relative=''
     for capability_candidate_agent in base-agent operator-agent wiki-agent; do
-        capability_candidate_relative=$capability_agent_prefix/$capability_candidate_agent/skills/$capability_find_id/SKILL.md
+        capability_candidate_relative=$capability_agent_prefix/$capability_agent_name_prefix$(capability_package_name "$capability_candidate_agent")/skills/$capability_find_id/SKILL.md
         capability_candidate_directory=${capability_candidate_relative%/*}
         if [ -e "$repository_root/$capability_candidate_directory" ] || [ -L "$repository_root/$capability_candidate_directory" ]; then
             capability_found_count=$((capability_found_count + 1))
@@ -2575,7 +2698,7 @@ capability_resolve() {
     capability_installed_count=$capability_found_count
     capability_installed_agent=$capability_found_agent
     capability_installed_relative=$capability_found_relative
-    capability_local_relative=wiki/_capabilities/skills/$capability_id/SKILL.md
+    capability_local_relative=knowledge/_capabilities/skills/$capability_id/SKILL.md
     capability_local_file=$repository_root/$capability_local_relative
     capability_local_present=0
     if [ -e "$capability_local_file" ] || [ -L "$capability_local_file" ] || [ -e "${capability_local_file%/*}" ] || [ -L "${capability_local_file%/*}" ]; then
@@ -2726,31 +2849,41 @@ capability_emit_record() {
     printf '"}'
 }
 
+capability_package_name() {
+    if [ "$capability_agent_prefix" = submodules ] && [ "$1" = wiki-agent ]; then
+        printf '%s' 'knowledge-agent'
+    else
+        printf '%s' "$1"
+    fi
+}
+
 capability_prepare_repository() {
     capability_requested_repository=$1
     preflight_runtime
     capability_agent_prefix=.intelli-repo
+    capability_agent_name_prefix=
     capability_agent_layer=installed
     if [ "${INTELLI_REPO_INTERNAL_SOURCE_CATALOG:-}" = 1 ]; then
         capability_source_request=$(canonical_requested_path "$capability_requested_repository") || fail 'target path cannot be resolved' "$readonly_exit_preflight"
         repository_root=$(find_repository_root "$capability_source_request") || fail 'target is not a Git worktree' "$readonly_exit_preflight"
         repository_root=$(CDPATH= cd -- "$repository_root" && pwd -P)
         [ "$0" = "$repository_root/src/distribution/intelli-repo" ] || fail 'source catalog mode is restricted to the tracked development facade' "$readonly_exit_compatibility"
-        for capability_source_boundary in src src/agents src/agents/base-agent src/agents/operator-agent src/agents/wiki-agent; do
+        for capability_source_boundary in src submodules submodules/irp_base-agent submodules/irp_operator-agent submodules/irp_knowledge-agent; do
             [ ! -L "$repository_root/$capability_source_boundary" ] || fail "symlinked source boundary is prohibited: $capability_source_boundary" "$readonly_exit_preflight"
         done
-        capability_agent_prefix=src/agents
+        capability_agent_prefix=submodules
+        capability_agent_name_prefix=irp_
         capability_agent_layer=source
     else
         resolve_installed_repository "$capability_requested_repository"
     fi
     for capability_agent_boundary in base-agent operator-agent wiki-agent; do
-        capability_skills_boundary=$repository_root/$capability_agent_prefix/$capability_agent_boundary/skills
+        capability_skills_boundary=$repository_root/$capability_agent_prefix/$capability_agent_name_prefix$(capability_package_name "$capability_agent_boundary")/skills
         [ -d "$capability_skills_boundary" ] && [ ! -L "$capability_skills_boundary" ] ||
-            fail "capability package boundary is unsafe: $capability_agent_prefix/$capability_agent_boundary/skills" "$readonly_exit_validation"
+            fail "capability package boundary is unsafe: $capability_agent_prefix/$capability_agent_name_prefix$(capability_package_name "$capability_agent_boundary")/skills" "$readonly_exit_validation"
     done
     if [ "$capability_agent_layer" = installed ]; then
-        for capability_repository_boundary in wiki wiki/_capabilities wiki/_capabilities/skills; do
+        for capability_repository_boundary in knowledge knowledge/_capabilities knowledge/_capabilities/skills; do
             [ -d "$repository_root/$capability_repository_boundary" ] && [ ! -L "$repository_root/$capability_repository_boundary" ] ||
                 fail "repository capability boundary is unsafe: $capability_repository_boundary" "$readonly_exit_validation"
         done
@@ -2762,12 +2895,13 @@ capability_prepare_repository() {
 
 capability_catalog_ids() {
     for capability_catalog_agent in base-agent operator-agent wiki-agent; do
-        capability_catalog_skills=$repository_root/$capability_agent_prefix/$capability_catalog_agent/skills
+        capability_catalog_skills=$repository_root/$capability_agent_prefix/$capability_agent_name_prefix$(capability_package_name "$capability_catalog_agent")/skills
         [ -d "$capability_catalog_skills" ] && [ ! -L "$capability_catalog_skills" ] || continue
         find "$capability_catalog_skills" -mindepth 1 -maxdepth 1 ! -name .gitkeep -exec sh -c 'for path do printf "%s\n" "${path##*/}"; done' sh {} +
     done
-    capability_repository_skills=$repository_root/wiki/_capabilities/skills
-    if [ -d "$capability_repository_skills" ] && [ ! -L "$capability_repository_skills" ]; then
+    capability_repository_skills=$repository_root/knowledge/_capabilities/skills
+    if [ "$capability_agent_prefix" = .intelli-repo ] &&
+       [ -d "$capability_repository_skills" ] && [ ! -L "$capability_repository_skills" ]; then
         find "$capability_repository_skills" -mindepth 1 -maxdepth 1 ! -name .gitkeep -exec sh -c 'for path do printf "%s\n" "${path##*/}"; done' sh {} +
     fi
     printf '%s\n' audit-wiki ingest-and-archive manage-plan-task-lifecycle lint-wiki release-workflow
@@ -2776,6 +2910,7 @@ capability_catalog_ids() {
 capability_validate_catalog() {
     repository_root=$1
     capability_agent_prefix=.intelli-repo
+    capability_agent_name_prefix=
     capability_agent_layer=installed
     if [ -e "$repository_root/repo-agent-config.yaml" ] && ! validate_configuration "$repository_root/repo-agent-config.yaml"; then
         return 1

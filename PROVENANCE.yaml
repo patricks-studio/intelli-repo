@@ -1,10 +1,10 @@
 schema_version: 1
-distribution_version: "v0.1.0-beta.2.9"
-source_revision: "f6cbf5c0ccf2c29f107ef76f47bef4344c32dcd9"
-installer_revision: "f6cbf5c0ccf2c29f107ef76f47bef4344c32dcd9"
-installer_sha256: "d85ece5f90e38126fa622a68959e478a106a0d00b13141467b70384d9737cfc2"
+distribution_version: "v0.1.0-beta.2.10"
+source_revision: "820ce428ff9f3866a556bcc736f4a0ef8702e8bb"
+installer_revision: "820ce428ff9f3866a556bcc736f4a0ef8702e8bb"
+installer_sha256: "1c638529327b28afce501ed6c7c1f8af33b50c80deb0f8f4c8dd79fe94c8c113"
 components:
-  base_agent: "a6d697c28238f2c2b3f5bbf3ce24f39e39c4ccaf"
-  operator_agent: "49175ac1f1a7bf1e57c74d2d34c9567c916102d5"
-  wiki_agent: "6c41f0b6392da82650a9112c0b2f9386b42c34c5"
+  base_agent: "3bfd3a0c85d517f4119360fbe243eb6103ef97aa"
+  operator_agent: "256a387a82d61c4aa06c6d824e7ba20c0b134a5f"
+  wiki_agent: "a8b35907bd1c3e764bcd7e617c543ea14a7167b6"
 authority: "Git commits, exact gitlinks, and immutable annotated tags"

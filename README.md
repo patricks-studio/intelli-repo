@@ -4,27 +4,27 @@
 
 Intelli-Repo turns an ordinary Git repository into a structured, inspectable environment for doing valuable work—and improving how that work gets done. Knowledge stays close to the work it informs. Decisions and policies make direction explicit, while tasks turn intent into action. Evidence preserves what happened and why. Humans and agents collaborate in the same version-controlled space, keeping the journey from idea to outcome understandable, reusable, and continuously improvable.
 
-> **Beta status:** `v0.1.0-beta.2.9` is the current public beta. Its pre-1.0 compatibility contract may change in later releases.
+> **Beta status:** `v0.1.0-beta.2.10` is the current public beta. Its pre-1.0 compatibility contract may change in later releases.
 
-## Current release: v0.1.0-beta.2.9
+## Current release: v0.1.0-beta.2.10
 
-Validate ordinary release scope and publication capability
+Migrate repository knowledge and default updates to the latest release
 
-Date: 2026-10-07. Channel: beta. Profile: fix.
+Date: 2026-12-16. Channel: beta. Profile: feature.
 
 ### Highlights
 
-- Derive release change scope from Git ancestry and exact shipped bytes.
-- Verify publication capability and exact read-back without a version-scoped override.
-- Preserve immutable tags, Parent pins, and no-op retry identity across publication.
+- Move the repository knowledge tree to knowledge/ and provide nine standard registers, including when empty.
+- Migrate existing wiki/ trees and rename legacy standard registers while preserving user content and repository-specific directories.
+- Run make intelli-repo-update to select the latest approved release and preview the change before approval. Use --version VERSION to select a specific release.
 
 ### Migration
 
-No runtime migration is required. Use the current stable or immutable bootstrap for an existing compatible installation.
+From an installation that requires an explicit version, run .intelli-repo/bin/intelli-repo update --version v0.1.0-beta.2.10 from the repository root. Review the proposed path moves before approval. Resolve colliding layouts before retrying.
 
 ### Rollback
 
-Use intelli-repo update --rollback OPERATION_ID while its receipt remains valid and owned state is unchanged.
+Use intelli-repo update --rollback OPERATION_ID to restore the captured layout and exact pins while the receipt is valid and the migrated tree still matches.
 
 ### Known limitations
 
@@ -32,16 +32,16 @@ The beta compatibility contract may change. Dotenv support is Linux-only and sto
 
 ### Verification
 
-Release gates verify deterministic bytes, checksums, fresh installation, capability catalog agreement, user-file preservation, source exclusion, immutable Git identity, and Presentation read-back.
+Checks cover fresh installation, legacy layout migration, prefix and root collision refusal, user content preservation, default update selection, exact version updates, and named rollback.
 
-[Versioned release note](release-notes/v0.1.0-beta.2.9.md).
+[Versioned release note](release-notes/v0.1.0-beta.2.10.md).
 
 ## Install
 
 For a normal installation, use the stable entrypoint:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/patrick-gitit/intelli-repo/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/patricks-studio/intelli-repo/main/install.sh | sh
 ```
 
 The script on `main` points to one approved, immutable release. It does not search for the latest tag at runtime. It does not follow a component branch or query a hosting provider API. The mapping changes only when a new release is approved and published.
@@ -49,20 +49,48 @@ The script on `main` points to one approved, immutable release. It does not sear
 To install the current beta from its immutable tag, use:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/patrick-gitit/intelli-repo/v0.1.0-beta.2.9/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/patricks-studio/intelli-repo/v0.1.0-beta.2.10/install.sh | sh
 ```
 
 You can also use `--version VERSION` when you need an explicit immutable version. Before running versioned content, the bootstrap verifies the selected tag's provenance and checksums.
 
 ### Compatible prior-release upgrade
 
-To upgrade an exact, unmodified installation whose older updater cannot acquire the current complete manifest, run the current stable or immutable bootstrap again with the same `--repo` target. The verified current bootstrap recognizes only explicitly supported command digests and performs the normal transactional migration. Current installations use `intelli-repo update --version VERSION`; altered, unhealthy, or unknown installations continue to fail conservatively.
+To upgrade an exact, unmodified installation whose older updater cannot acquire the current complete manifest, run the current stable or immutable bootstrap again with the same `--repo` target. The verified current bootstrap recognizes only explicitly supported command digests and performs the normal transactional migration. On installations that support default update selection, run `make intelli-repo-update` or `.intelli-repo/bin/intelli-repo update` from the repository root. The command resolves the current approved release and prompts before applying its exact version. Add `--dry-run` to the direct command to preview an update, or `--version VERSION` to select a specific release.
 
 Git commits identify the exact content. Submodule gitlinks identify the exact agent revisions. Immutable annotated tags identify public releases. Together, these records provide the version authority for Intelli-Repo.
 
-## Wiki support directories
+## Repository layout
 
-Inside `wiki/`, `_inbox/` holds incoming material, `_ingest/` holds source accounting, `_capabilities/` holds local processing extensions, and `_archive/` holds preserved history. The underscore distinguishes these support areas from substantive content registers.
+This repository ships the installer, command, and release records. The maintainers assemble releases from pinned checkouts of the distribution and three agent repositories under `submodules/`. To use Intelli-Repo in your own Git repository, follow [Install](#install). The installer configures these pinned agent submodules in the target:
+
+| Agent source | Path in your repository | Role |
+| --- | --- | --- |
+| [Base agent](https://github.com/patricks-studio/irp_base-agent) | `.intelli-repo/base-agent/` | Shared governance, capability composition, planning, and evidence |
+| [Operator agent](https://github.com/patricks-studio/irp_operator-agent) | `.intelli-repo/operator-agent/` | Approved workspace changes and workflow execution |
+| [Knowledge Agent](https://github.com/patricks-studio/irp_knowledge-agent) | `.intelli-repo/wiki-agent/` | Knowledge maintenance, source intake, provenance, and archival |
+
+The installed command is `.intelli-repo/bin/intelli-repo`. Your own work and knowledge remain in your repository.
+
+## Knowledge directories
+
+Intelli-Repo provides nine standard directories directly under `knowledge/`, including when empty.
+
+| Directory | Purpose |
+| --- | --- |
+| `_archive/` | Closed work and historical material |
+| `_capabilities/` | Repository-local policies, skills, tools, and tests |
+| `_decisions/` | Decisions and rationale |
+| `_findings/` | Repository-wide findings |
+| `_inbox/` | Material awaiting review |
+| `_logs/` | Work logs |
+| `_plans/` | Active plans |
+| `_proposals/` | Proposals |
+| `_tasks/` | Active tasks |
+
+Unprefixed directories are repository-specific. Automation should name them explicitly and handle their absence. The governed intake workflow uses a separate provenance register when needed.
+
+On an approved migration, an existing `wiki/` tree moves to `knowledge/`. Existing unprefixed counterparts of standard directories gain the prefix. Extra directories and user content move with the root. The command refuses simultaneous roots, duplicate forms of a standard directory, and unsafe paths. Use the named update rollback to restore a captured legacy layout while the migrated tree still matches the receipt. Migrating updates need `tar` to verify that tree before rollback.
 
 Fresh installations create this layout. Updating an earlier installation does not move content from the old directory names; conversion of a populated legacy layout requires manual review.
 
@@ -110,7 +138,7 @@ Installation never changes `PATH` or your shell startup files. You may add the r
 ```text
 intelli-repo install [--repo PATH] [--version VERSION] [--dry-run] [--yes]
 intelli-repo configure [--repo PATH] [--set-agent NAME=enabled|disabled]... [--dry-run] [--yes]
-intelli-repo update [--repo PATH] --version VERSION [--dry-run] [--yes]
+intelli-repo update [--repo PATH] [--version VERSION] [--dry-run] [--yes]
 intelli-repo update [--repo PATH] --rollback OPERATION_ID [--dry-run] [--yes]
 intelli-repo doctor [--repo PATH]
 intelli-repo capabilities [--repo PATH] [--format text|json]
@@ -194,7 +222,7 @@ Install never creates or populates the file. Update, rollback, and ordinary unin
 An ordinary uninstall removes only verified Intelli-Repo-owned integration. It preserves the following user and repository state:
 
 - `repo-agent-config.yaml`
-- Knowledge stored under `wiki/`
+- Knowledge stored under `knowledge/`
 - Content stored under `workspace/`
 - Repository history
 - Unrelated staged changes
@@ -208,7 +236,7 @@ If owned integration has been changed or cannot be identified safely, uninstall 
 Purge is a separate destructive operation. It removes these paths when they exist:
 
 - `repo-agent-config.yaml`
-- `wiki/`
+- `knowledge/`
 - `workspace/`
 
 Purge requires the literal confirmation below:
@@ -248,7 +276,7 @@ The following catalog is generated from the exact release inputs. Available agen
 
 | Capability | Aliases | Kind | Availability | Invocation | Agent | Authority | Description |
 |---|---|---|---|---|---|---|---|
-| `audit-wiki` | `audit` | agent-skill | available | agent-mediated | wiki-agent | read-only | Inspect wiki metadata, links, provenance, and lifecycle conformance without mutation. |
+| `audit-wiki` | `audit` | agent-skill | available | agent-mediated | wiki-agent | read-only | Inspect knowledge metadata, links, provenance, and lifecycle conformance without mutation. |
 | `capability-composition` | none | agent-skill | available | agent-mediated | base-agent | read-only | Resolve layered capabilities and the authority that constrains them. |
 | `classify-authority` | none | agent-skill | available | agent-mediated | wiki-agent | read-only-until-classification-recording-is-authorized | Classify source authority before recording an authorized disposition. |
 | `complete-work` | none | agent-skill | available | agent-mediated | base-agent | repository-local-note-editing-when-authorized | Verify task gates and record authorized completion evidence. |
@@ -260,7 +288,7 @@ The following catalog is generated from the exact release inputs. Available agen
 | `ingest-and-archive` | `ingest` | agent-skill | available | agent-mediated | wiki-agent | archive-mutation-when-authorized | Account for source claims and archive only after the ingestion gates pass. |
 | `inventory-inbox` | none | agent-skill | available | agent-mediated | wiki-agent | read-only-until-inventory-recording-is-authorized | Inventory intake sources and material claims before ingestion. |
 | `lint-wiki` | `lint` | planned | planned | agent-mediated | distribution | none | Planned wiki lint capability; direct shell execution is unavailable. |
-| `maintain-wiki-scaffold` | none | agent-skill | available | agent-mediated | wiki-agent | wiki-path-editing-when-authorized | Maintain the declared wiki layout within authorized paths. |
+| `maintain-wiki-scaffold` | none | agent-skill | available | agent-mediated | wiki-agent | wiki-path-editing-when-authorized | Maintain the declared knowledge layout within authorized paths. |
 | `manage-plan-task-lifecycle` | `task` | agent-skill | available | agent-mediated | wiki-agent | plan-and-task-note-editing-when-authorized | Track plan and task lifecycle transitions with evidence and archival gates. |
 | `mutate-workspace` | none | agent-skill | available | agent-mediated | operator-agent | task-scoped-workspace-editing-when-authorized | Apply bounded, explicitly authorized workspace changes. |
 | `preserve-unrelated-state` | none | agent-skill | available | agent-mediated | operator-agent | read-only-until-mutation-scope-is-confirmed | Inspect and preserve user files and unrelated repository state. |
